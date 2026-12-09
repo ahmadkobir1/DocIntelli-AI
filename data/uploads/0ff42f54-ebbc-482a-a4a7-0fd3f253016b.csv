@@ -1,0 +1,3 @@
+invoice_number,invoice_date,supplier_name,customer_name,currency,description,quantity,unit_price,amount,subtotal,tax,total
+"CSV-2026-309","2026-11-20","Kestrel Hardware Supply","Meridian Manufacturing LLC","USD","Industrial Barcode Scanner",5,120,600,850,68,918
+"CSV-2026-309","2026-11-20","Kestrel Hardware Supply","Meridian Manufacturing LLC","USD","Thermal Label Rolls",10,25,250,850,68,918
