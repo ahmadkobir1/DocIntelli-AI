@@ -55,6 +55,11 @@ export async function fetchJson<T>(
 
       if (!rawText.trim()) {
         if (!res.ok) {
+          if (res.status === 404) {
+            throw new Error(
+              'API backend is unreachable (HTTP 404). Please run or publish with the Node.js server ("npm start" -> "node server.ts").'
+            );
+          }
           throw new Error(`Request failed with HTTP ${res.status}`);
         }
         return {} as T;

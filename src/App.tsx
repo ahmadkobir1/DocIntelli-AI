@@ -139,8 +139,9 @@ export default function App() {
           params.set('q', searchQuery.trim());
           params.set('mode', searchMode);
         }
+        const qs = params.toString();
         const data = await fetchJson<{ documents?: DocumentSummary[] }>(
-          `/api/documents?${params.toString()}`
+          qs ? `/api/documents?${qs}` : '/api/documents'
         );
         const docs = data.documents ?? [];
         setDocuments(docs);
