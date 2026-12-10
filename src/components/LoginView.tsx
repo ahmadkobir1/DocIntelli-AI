@@ -40,13 +40,14 @@ function formatFirebaseAuthError(err: unknown): string {
     return 'Password should be at least 6 characters.';
   }
   if (code === 'auth/unauthorized-domain') {
-    return 'This preview domain is not yet added under Firebase Console > Authentication > Settings > Authorized domains. You can still enter via Demo Workspace below.';
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+    return `Domain "${host}" is not yet added under Firebase Console > Authentication > Settings > Authorized domains. Add it there, or continue via Demo Workspace Mode below.`;
   }
-  if (code === 'auth/operation-not-allowed') {
-    return 'This sign-in provider is not enabled yet in Firebase Console > Authentication > Sign-in method.';
+  if (code === 'auth/operation-not-allowed' || code === 'auth/configuration-not-found') {
+    return 'Sign-in providers are not enabled yet in Firebase Console > Authentication > Sign-in method. Enable Email/Password and Google there, or continue via Demo Workspace Mode below.';
   }
   if (code === 'auth/popup-blocked' || code === 'auth/popup-closed-by-user') {
-    return 'Sign-in popup was blocked or closed. Try Email/Password or Demo Workspace.';
+    return 'Sign-in popup was blocked or closed. Try Email/Password or Demo Workspace Mode.';
   }
   return err instanceof Error ? err.message : 'Authentication failed.';
 }

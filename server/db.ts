@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type {
@@ -20,8 +21,21 @@ import type {
 let dbInstance: DatabaseSync | null = null;
 let currentDbPath: string | null = null;
 
+function resolveWritableDataDir(): string {
+  const preferred = path.resolve(process.cwd(), 'data');
+  try {
+    fs.mkdirSync(preferred, { recursive: true });
+    fs.accessSync(preferred, fs.constants.W_OK);
+    return preferred;
+  } catch {
+    const fallback = path.join(os.tmpdir(), 'ledgerlens-data');
+    fs.mkdirSync(fallback, { recursive: true });
+    return fallback;
+  }
+}
+
 export function getUploadDir(): string {
-  const dir = path.resolve(process.cwd(), 'data', 'uploads');
+  const dir = path.join(resolveWritableDataDir(), 'uploads');
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -40,7 +54,7 @@ export function getDb(customPath?: string): DatabaseSync {
   const targetPath =
     customPath ??
     process.env.LEDGERLENS_DB_PATH ??
-    path.resolve(process.cwd(), 'data', 'ledgerlens.db');
+    path.join(resolveWritableDataDir(), 'ledgerlens.db');
 
   if (dbInstance && currentDbPath === targetPath) {
     return dbInstance;
