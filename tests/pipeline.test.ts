@@ -327,5 +327,12 @@ describe('REST API Endpoints Integration', () => {
 
     const notFoundRes = await fetch(`${baseUrl}/api/documents/non-existent-id`);
     expect(notFoundRes.status).toBe(404);
+
+    const unknownApiRes = await fetch(`${baseUrl}/api/unknown-endpoint`);
+    expect(unknownApiRes.status).toBe(404);
+    expect(unknownApiRes.headers.get('content-type')).toContain('application/json');
+    const unknownApiJson = await unknownApiRes.json();
+    expect(unknownApiJson.error).toBe('API endpoint not found');
   });
 });
+

@@ -3,9 +3,14 @@ import path from 'node:path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import { createApp } from './server/app.ts';
+import { documentQueue } from './server/queue.ts';
 
 async function startServer(): Promise<void> {
   const app = createApp();
+  const recovered = documentQueue.recoverPendingFromDb();
+  if (recovered > 0) {
+    console.log(`Recovered ${recovered} interrupted document job(s) into background queue`);
+  }
   const port = Number(process.env.PORT ?? 3000);
   const isProd = process.env.NODE_ENV === 'production';
 

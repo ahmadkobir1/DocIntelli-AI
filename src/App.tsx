@@ -15,6 +15,16 @@ import {
   UploadCloud,
   User,
 } from 'lucide-react';
+import { onAuthStateChanged } from 'firebase/auth';
+import {
+  firebaseAuth,
+  listenForegroundPush,
+  removeDocumentFromFirestore,
+  signOutFirebase,
+  syncDocumentToFirestore,
+  trackAnalyticsEvent,
+} from './firebase';
+import { fetchJson } from './lib/api';
 import { CompareView } from './components/CompareView';
 import { DashboardView } from './components/DashboardView';
 import { ExplorerView } from './components/ExplorerView';
@@ -50,12 +60,44 @@ type ScreenKey =
   | 'logs';
 
 export default function App() {
-  const [signedInUser, setSignedInUser] = useState<{ name: string; email: string } | null>({
+  const [signedInUser, setSignedInUser] = useState<{
+    name: string;
+    email: string;
+    isFirebase: boolean;
+  } | null>({
     name: 'Ahmad Kobir',
     email: 'ahmadkobir51423@gmail.com',
+    isFirebase: false,
   });
   const [screen, setScreen] = useState<ScreenKey>('dashboard');
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+
+  const [pushBanner, setPushBanner] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(firebaseAuth, (fbUser) => {
+      if (fbUser) {
+        setSignedInUser({
+          name: fbUser.displayName || fbUser.email?.split('@')[0] || 'Workspace User',
+          email: fbUser.email || '',
+          isFirebase: true,
+        });
+      }
+    });
+    let unsubPush = () => {};
+    void listenForegroundPush((payload) => {
+      const title = payload.notification?.title || 'DocIntelli Alert';
+      const body = payload.notification?.body || '';
+      setPushBanner(body ? `${title}: ${body}` : title);
+    }).then((fn) => {
+      unsubPush = fn;
+    });
+
+    return () => {
+      unsubscribe();
+      unsubPush();
+    };
+  }, []);
 
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
@@ -87,56 +129,61 @@ export default function App() {
   const [statusFilter, setStatusFilter] = useState<'all' | DocumentStatus>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | DocumentKind>('all');
 
-  const fetchDocuments = useCallback(async () => {
-    try {
-      const params = new URLSearchParams();
-      if (statusFilter !== 'all') params.set('status', statusFilter);
-      if (typeFilter !== 'all') params.set('docType', typeFilter);
-      if (searchQuery.trim()) {
-        params.set('q', searchQuery.trim());
-        params.set('mode', searchMode);
+  const fetchDocuments = useCallback(
+    async (options?: { silent?: boolean }) => {
+      try {
+        const params = new URLSearchParams();
+        if (statusFilter !== 'all') params.set('status', statusFilter);
+        if (typeFilter !== 'all') params.set('docType', typeFilter);
+        if (searchQuery.trim()) {
+          params.set('q', searchQuery.trim());
+          params.set('mode', searchMode);
+        }
+        const data = await fetchJson<{ documents?: DocumentSummary[] }>(
+          `/api/documents?${params.toString()}`
+        );
+        const docs = data.documents ?? [];
+        setDocuments(docs);
+        setBannerError(null);
+        setSelectedDocId((prev) => prev ?? (docs[0]?.id ?? null));
+        if (firebaseAuth.currentUser) {
+          for (const d of docs) {
+            if (d.status === 'completed' || d.status === 'needs_review') {
+              void syncDocumentToFirestore(d);
+            }
+          }
+        }
+      } catch (err) {
+        if (!options?.silent) {
+          setBannerError(err instanceof Error ? err.message : 'Failed to load documents');
+        }
+      } finally {
+        setLoadingDocs(false);
       }
-      const res = await fetch(`/api/documents?${params.toString()}`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to load documents');
-      const docs = (data.documents ?? []) as DocumentSummary[];
-      setDocuments(docs);
-      setBannerError(null);
-      setSelectedDocId((prev) => prev ?? (docs[0]?.id ?? null));
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Failed to load documents');
-    } finally {
-      setLoadingDocs(false);
-    }
-  }, [searchMode, searchQuery, statusFilter, typeFilter]);
+    },
+    [searchMode, searchQuery, statusFilter, typeFilter]
+  );
 
   const fetchWorkspaceData = useCallback(async () => {
     try {
-      const [mRes, cRes, vRes, hRes, healthRes] = await Promise.all([
-        fetch('/api/metrics'),
-        fetch('/api/cross-verifications'),
-        fetch('/api/validation-issues'),
-        fetch('/api/processing-history?limit=100'),
-        fetch('/api/health'),
+      const [mRes, cRes, vRes, hRes, healthRes] = await Promise.allSettled([
+        fetchJson<SystemMetrics>('/api/metrics'),
+        fetchJson<{ items?: CrossVerification[] }>('/api/cross-verifications'),
+        fetchJson<{ items?: GlobalValidationIssue[] }>('/api/validation-issues'),
+        fetchJson<{ items?: GlobalProcessingEvent[] }>('/api/processing-history?limit=100'),
+        fetchJson<{
+          geminiConfigured?: boolean;
+          queue?: { pending: number; active: number; concurrency: number };
+        }>('/api/health'),
       ]);
-      if (mRes.ok) setMetrics(await mRes.json());
-      if (cRes.ok) {
-        const cData = await cRes.json();
-        setCrossVerifications(cData.items ?? []);
-      }
-      if (vRes.ok) {
-        const vData = await vRes.json();
-        setValidationIssues(vData.items ?? []);
-      }
-      if (hRes.ok) {
-        const hData = await hRes.json();
-        setProcessingHistory(hData.items ?? []);
-      }
-      if (healthRes.ok) {
-        const hl = await healthRes.json();
+      if (mRes.status === 'fulfilled') setMetrics(mRes.value);
+      if (cRes.status === 'fulfilled') setCrossVerifications(cRes.value.items ?? []);
+      if (vRes.status === 'fulfilled') setValidationIssues(vRes.value.items ?? []);
+      if (hRes.status === 'fulfilled') setProcessingHistory(hRes.value.items ?? []);
+      if (healthRes.status === 'fulfilled') {
         setHealthInfo({
-          geminiConfigured: Boolean(hl.geminiConfigured),
-          queue: hl.queue ?? { pending: 0, active: 0, concurrency: 3 },
+          geminiConfigured: Boolean(healthRes.value.geminiConfigured),
+          queue: healthRes.value.queue ?? { pending: 0, active: 0, concurrency: 3 },
         });
       }
     } catch {
@@ -147,10 +194,10 @@ export default function App() {
   const fetchDetail = useCallback(async (id: string) => {
     setLoadingDetail(true);
     try {
-      const res = await fetch(`/api/documents/${encodeURIComponent(id)}`);
-      if (res.ok) {
-        setSelectedDetail(await res.json());
-      }
+      const detail = await fetchJson<DocumentDetail>(`/api/documents/${encodeURIComponent(id)}`);
+      setSelectedDetail(detail);
+    } catch {
+      // keep existing detail on transient refresh failure
     } finally {
       setLoadingDetail(false);
     }
@@ -158,11 +205,8 @@ export default function App() {
 
   const fetchLatestEval = useCallback(async () => {
     try {
-      const res = await fetch('/api/evaluation/latest');
-      if (res.ok) {
-        const data = await res.json();
-        setEvaluationReport(data.report ?? null);
-      }
+      const data = await fetchJson<{ report?: EvaluationReport | null }>('/api/evaluation/latest');
+      setEvaluationReport(data.report ?? null);
     } catch {
       // ignore
     }
@@ -187,7 +231,7 @@ export default function App() {
   useEffect(() => {
     if (!hasActiveJobs) return;
     const timer = setInterval(() => {
-      void fetchDocuments();
+      void fetchDocuments({ silent: true });
       void fetchWorkspaceData();
       if (selectedDocId) {
         void fetchDetail(selectedDocId);
@@ -204,16 +248,17 @@ export default function App() {
     try {
       const formData = new FormData();
       for (const file of files) formData.append('files', file);
-      const res = await fetch('/api/documents/upload', {
+      const data = await fetchJson<{
+        accepted?: Array<{ id: string }>;
+        rejected?: Array<{ filename: string; error: string }>;
+      }>('/api/documents/upload', {
         method: 'POST',
         body: formData,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Upload rejected');
       if (Array.isArray(data.rejected) && data.rejected.length > 0) {
         setBannerError(
           data.rejected
-            .map((r: { filename: string; error: string }) => `${r.filename}: ${r.error}`)
+            .map((r) => `${r.filename}: ${r.error}`)
             .join(' · ')
         );
       }
@@ -233,13 +278,11 @@ export default function App() {
     setSeeding(true);
     setBannerError(null);
     try {
-      const res = await fetch('/api/documents/seed-samples', {
+      const data = await fetchJson<{ documentIds?: string[] }>('/api/documents/seed-samples', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ kind }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to queue sample documents');
       await fetchDocuments();
       await fetchWorkspaceData();
       if (data.documentIds?.[0]) {
@@ -273,43 +316,61 @@ export default function App() {
       notes: string | null;
     }
   ) => {
-    const res = await fetch(`/api/documents/${encodeURIComponent(id)}/extraction`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Failed to save corrections');
+    const data = await fetchJson<DocumentDetail>(
+      `/api/documents/${encodeURIComponent(id)}/extraction`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
     setSelectedDetail(data);
+    trackAnalyticsEvent('manual_correction', { document_id: id });
+    if (firebaseAuth.currentUser) {
+      void syncDocumentToFirestore(data);
+    }
     await fetchDocuments();
     await fetchWorkspaceData();
   };
 
   const handleReprocess = async (id: string) => {
-    await fetch(`/api/documents/${encodeURIComponent(id)}/reprocess`, { method: 'POST' });
-    await fetchDocuments();
-    await fetchWorkspaceData();
-    await fetchDetail(id);
+    try {
+      await fetchJson(`/api/documents/${encodeURIComponent(id)}/reprocess`, { method: 'POST' });
+      trackAnalyticsEvent('document_reprocess', { document_id: id });
+      await fetchDocuments();
+      await fetchWorkspaceData();
+      await fetchDetail(id);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Failed to reprocess document');
+    }
   };
 
   const handleDelete = async (id: string) => {
-    await fetch(`/api/documents/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    if (selectedDocId === id) {
-      setSelectedDocId(null);
-      setSelectedDetail(null);
+    try {
+      await fetchJson(`/api/documents/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      void removeDocumentFromFirestore(id);
+      if (selectedDocId === id) {
+        setSelectedDocId(null);
+        setSelectedDetail(null);
+      }
+      await fetchDocuments();
+      await fetchWorkspaceData();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Failed to delete document');
     }
-    await fetchDocuments();
-    await fetchWorkspaceData();
   };
 
   const handleRunEvaluation = async () => {
     setRunningEval(true);
     setEvalError(null);
     try {
-      const res = await fetch('/api/evaluation/run', { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Evaluation failed');
+      const data = await fetchJson<{ report: EvaluationReport }>('/api/evaluation/run', {
+        method: 'POST',
+      });
       setEvaluationReport(data.report);
+      trackAnalyticsEvent('evaluation_run', {
+        accuracy: data.report?.overall_accuracy ?? 0,
+      });
       await fetchDocuments();
       await fetchWorkspaceData();
     } catch (err) {
@@ -422,21 +483,25 @@ export default function App() {
             </button>
 
             {userMenuOpen && (
-              <div className="absolute right-0 top-12 w-56 bg-white border border-slate-200 rounded-xl shadow-lg p-2 z-30 text-xs">
+              <div className="absolute right-0 top-12 w-60 bg-white border border-slate-200 rounded-xl shadow-lg p-2 z-30 text-xs">
                 <div className="px-3 py-2 border-b border-slate-100">
                   <div className="font-semibold text-slate-900">{signedInUser.name}</div>
                   <div className="text-[11px] text-slate-500 truncate">{signedInUser.email}</div>
+                  <div className="text-[10px] text-blue-600 font-medium mt-0.5">
+                    {signedInUser.isFirebase ? 'Firebase Auth Connected' : 'Demo Workspace Session'}
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
                     setUserMenuOpen(false);
+                    void signOutFirebase();
                     setSignedInUser(null);
                   }}
                   className="w-full mt-1 px-3 py-2 flex items-center gap-2 text-left text-slate-700 hover:bg-slate-100 rounded-lg"
                 >
                   <LogOut className="w-3.5 h-3.5" />
-                  Sign Out (View Login Page)
+                  {signedInUser.isFirebase ? 'Sign Out' : 'Open Firebase Sign In'}
                 </button>
               </div>
             )}
@@ -444,6 +509,19 @@ export default function App() {
         </header>
 
         <main className="flex-1 p-6 max-w-[1440px] w-full mx-auto space-y-5">
+          {pushBanner && (
+            <div className="p-3.5 rounded-lg border border-blue-200 bg-blue-50 text-xs text-blue-900 flex items-center justify-between gap-4">
+              <span>{pushBanner}</span>
+              <button
+                type="button"
+                onClick={() => setPushBanner(null)}
+                className="font-semibold underline shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {bannerError && (
             <div className="p-3.5 rounded-lg border border-red-200 bg-red-50 text-xs text-red-800 flex items-center justify-between gap-4">
               <span>{bannerError}</span>
@@ -549,6 +627,8 @@ export default function App() {
             <SettingsApiView
               geminiConfigured={healthInfo.geminiConfigured}
               queueStats={healthInfo.queue}
+              firebaseUserEmail={signedInUser.email}
+              isFirebaseAuthenticated={signedInUser.isFirebase}
             />
           )}
 

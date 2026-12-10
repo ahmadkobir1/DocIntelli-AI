@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { addProcessingHistory, updateDocumentState } from './db.ts';
+import { addProcessingHistory, listIncompleteDocumentIds, updateDocumentState } from './db.ts';
 import { processDocumentById } from './pipeline.ts';
 
 class BackgroundDocumentQueue {
@@ -21,6 +21,16 @@ class BackgroundDocumentQueue {
       message: 'Enqueued in background processing worker pool',
     });
     this.pump();
+  }
+
+  recoverPendingFromDb(): number {
+    const ids = listIncompleteDocumentIds();
+    for (const id of ids) {
+      if (!this.active.has(id) && !this.pending.includes(id)) {
+        this.enqueue(id);
+      }
+    }
+    return ids.length;
   }
 
   getStats(): { pending: number; active: number; concurrency: number } {
@@ -46,3 +56,4 @@ class BackgroundDocumentQueue {
 }
 
 export const documentQueue = new BackgroundDocumentQueue();
+

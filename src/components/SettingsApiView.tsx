@@ -1,17 +1,28 @@
 import { useState } from 'react';
-import { CheckCircle2, Copy, Play } from 'lucide-react';
+import { Bell, CheckCircle2, Copy, Play } from 'lucide-react';
+import { enableWebPushNotifications } from '../firebase';
+import { fetchJson } from '../lib/api';
 import { ArchitectureView } from './ArchitectureView';
 
 interface SettingsApiViewProps {
   geminiConfigured: boolean;
   queueStats: { pending: number; active: number; concurrency: number };
+  firebaseUserEmail: string | null;
+  isFirebaseAuthenticated: boolean;
 }
 
-export function SettingsApiView({ geminiConfigured, queueStats }: SettingsApiViewProps) {
+export function SettingsApiView({
+  geminiConfigured,
+  queueStats,
+  firebaseUserEmail,
+  isFirebaseAuthenticated,
+}: SettingsApiViewProps) {
   const [subTab, setSubTab] = useState<'api' | 'architecture'>('api');
   const [copied, setCopied] = useState(false);
   const [probeResult, setProbeResult] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
+  const [pushStatus, setPushStatus] = useState<string | null>(null);
+  const [enablingPush, setEnablingPush] = useState(false);
 
   const apiBaseUrl = `${window.location.origin}/api`;
 
@@ -24,8 +35,7 @@ export function SettingsApiView({ geminiConfigured, queueStats }: SettingsApiVie
   const runLiveProbe = async (endpoint: string) => {
     setProbing(true);
     try {
-      const res = await fetch(endpoint);
-      const json = await res.json();
+      const json = await fetchJson<unknown>(endpoint);
       setProbeResult(JSON.stringify(json, null, 2));
     } catch (err) {
       setProbeResult(err instanceof Error ? err.message : 'Request failed');
@@ -50,7 +60,7 @@ export function SettingsApiView({ geminiConfigured, queueStats }: SettingsApiVie
         <div>
           <h1 className="text-xl font-bold text-slate-900">Settings &amp; API Management</h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            REST API configuration, live endpoint diagnostics, database schema, and architecture.
+            REST API configuration, Firebase integration, database schema, and architecture.
           </p>
         </div>
 
@@ -62,7 +72,7 @@ export function SettingsApiView({ geminiConfigured, queueStats }: SettingsApiVie
               subTab === 'api' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
             }`}
           >
-            API Access
+            API &amp; Firebase
           </button>
           <button
             type="button"
@@ -81,7 +91,7 @@ export function SettingsApiView({ geminiConfigured, queueStats }: SettingsApiVie
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* API Information Card matching Screen 9 */}
             <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-              <h2 className="text-base font-semibold text-slate-900">API Information</h2>
+              <h2 className="text-base font-semibold text-slate-900">API &amp; Cloud Integration</h2>
 
               <div className="space-y-4 text-sm">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -105,12 +115,56 @@ export function SettingsApiView({ geminiConfigured, queueStats }: SettingsApiVie
 
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <span className="text-xs font-medium text-slate-600 w-36 shrink-0">
+                    Firebase Project
+                  </span>
+                  <div className="flex-1 px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg text-slate-800">
+                    docintelli (docintelli.firebaseapp.com) ·{' '}
+                    {isFirebaseAuthenticated
+                      ? `Signed in (${firebaseUserEmail ?? 'Active'})`
+                      : 'Demo Session (Sign in via profile menu for Firestore sync)'}
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-600 w-36 shrink-0">
                     AI Runtime
                   </span>
                   <div className="flex-1 px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg text-slate-800">
                     {geminiConfigured
                       ? 'Server-side Gemini SDK configured (Settings > Secrets)'
                       : 'Gemini API key pending in Settings > Secrets'}
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-600 w-36 shrink-0">
+                    Web Push (FCM)
+                  </span>
+                  <div className="flex-1 flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg">
+                    <span className="font-mono text-slate-700 truncate">
+                      {pushStatus ?? 'VAPID Key Pair configured · Click to register device'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={enablingPush}
+                      onClick={async () => {
+                        setEnablingPush(true);
+                        try {
+                          const res = await enableWebPushNotifications();
+                          setPushStatus(res.message);
+                        } catch (err) {
+                          setPushStatus(
+                            err instanceof Error ? err.message : 'Failed to enable push alerts'
+                          );
+                        } finally {
+                          setEnablingPush(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded disabled:opacity-50 shrink-0"
+                    >
+                      <Bell className="w-3.5 h-3.5" />
+                      {enablingPush ? 'Enabling...' : 'Enable Push Alerts'}
+                    </button>
                   </div>
                 </div>
 

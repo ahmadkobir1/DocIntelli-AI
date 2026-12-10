@@ -969,3 +969,14 @@ export function listRecentProcessingHistory(limit = 80): GlobalProcessingEventRo
     doc_type: r.doc_type as DocumentKind,
   }));
 }
+
+export function listIncompleteDocumentIds(): string[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id FROM documents WHERE status IN ('queued', 'processing') ORDER BY created_at ASC`
+    )
+    .all() as Array<{ id: string }>;
+  return rows.map((r) => String(r.id));
+}
+

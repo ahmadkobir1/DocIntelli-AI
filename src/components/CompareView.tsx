@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileSpreadsheet, FileText } from 'lucide-react';
+import { fetchJson } from '../lib/api';
 import type { CrossVerification, DocumentDetail } from '../types';
 
 interface CompareViewProps {
@@ -25,11 +26,11 @@ export function CompareView({ items, onInspectDocument }: CompareViewProps) {
     let cancelled = false;
     setLoadingPair(true);
     Promise.all([
-      fetch(`/api/documents/${encodeURIComponent(activePair.source_doc_id)}`).then((r) =>
-        r.ok ? r.json() : null
+      fetchJson<DocumentDetail>(`/api/documents/${encodeURIComponent(activePair.source_doc_id)}`).catch(
+        () => null
       ),
-      fetch(`/api/documents/${encodeURIComponent(activePair.target_doc_id)}`).then((r) =>
-        r.ok ? r.json() : null
+      fetchJson<DocumentDetail>(`/api/documents/${encodeURIComponent(activePair.target_doc_id)}`).catch(
+        () => null
       ),
     ])
       .then(([src, tgt]) => {
